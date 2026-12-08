@@ -23,7 +23,7 @@ title: PassNAT CLI
 
 需要 Python 3.11+，预览功能另外需要 PassNAT 账号、frpc 和 Caddy。
 
-还没有 PassNAT 账号的话，注册入口在这里：https://dashboard.passnat.com/reg?aff=vCFdFy
+还没有 PassNAT 账号的话，[点这里注册](https://dashboard.passnat.com/reg?aff=vCFdFy)。
 
 ```sh
 git clone https://github.com/zxbdzh/passnat-cli.git
