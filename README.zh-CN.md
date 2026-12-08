@@ -31,6 +31,9 @@
 > [!NOTE]
 > **非官方社区项目**，与 PassNAT 官方无隶属关系。使用时需自行提供有权限的 PassNAT 账号与 SecretKey；安装与离线自检不需要密钥。
 
+> [!TIP]
+> **需要一个 PassNAT 账号。** 本工具不自带穿透服务，注册入口：https://dashboard.passnat.com/reg?aff=vCFdFy
+
 ## 为什么是 PassNAT CLI
 
 分享一个本地功能，不应该顺手公开整个目录；新增一个演示，也不应该再启动一个互相争用的隧道客户端。

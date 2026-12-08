@@ -41,6 +41,12 @@ passnat plan --device same --protocol https --apps 2
 | 不同设备 | 目标设备独立建隧道与独立 frpc 身份 | 复用同一隧道 ID、frpc 配置或进程身份 |
 
 - **UDP 当前不支持**：CLI 只实现 `http`、`https`、`tcp`；`plan` / `ports add` / `tunnels create` 收到 `udp` 会在读凭证前返回 `unsupported_protocol`（退出码 3）。不要用 shared/preview 假装支持，也不要静默降级成 TCP。
+  - 这是 **CLI 层的本地拦截**（`cli.py` 的 `require_supported_protocol` 与 `core.add_port` 各有一处硬编码），**不代表平台不支持**：网页控制台的「创建隧道 → 协议」可以选 UDP，节点信息里 `disabled_udp: false` 表示节点未禁用 UDP，`POST /user/tunnel/add` 带 `protocol: "udp"` 能被接受并真正建立映射。
+  - `config export --apply` 对 UDP 隧道会返回 `unsafe_proxy`（仅允许 http/https/tcp），需要配置时只能取平台原始接口 `/user/tunnel/config?tunnel_id=...` 的 TOML 原文，其中的 `metadatas.id` 是凭据，不得打印或落盘到共享位置。
+  - **FRP 会改写 UDP 源地址，这是 TURN 中继走不通的真正原因**（2026-12-01 NAS+Coturn 实测）：把 frpc 与 coturn 放在同一台 NAS 上（host 网络）、映射控制端口与一整段中继端口后，STUN、401 challenge、Allocate、CreatePermission 全部成功，coturn 也通告了公网 relay 地址（如 `<公网IP>:55004`，落在映射段内）；但 coturn 日志把来自公网 peer 的包记为 `peer <NAS 的 LAN IP>:xxxx`——即 FRP 用 NAS 自己的 LAN 地址重新发包，**源 IP 丢失**。TURN 依赖源 IP 匹配 peer 来转发数据，源地址被改成自身地址后数据被丢弃，`peer -> relay` 永远收不到。frp 的 `proxy_protocol` 只在 TCP 代理上支持，UDP 代理没有等价能力，所以这条路目前无解；需要真正公网入向（VPS 直连或家宽端口映射）。
+  - **508 `Cannot create socket` 通常是中继端口池太小，不是网络或权限问题**：coturn 每路 allocation 占用 **2 个端口**（relay + RTCP），`min-port=max-port` 只留 1 个端口时任何分配都 508；日志里的判据是 `create_relay_ioa_sockets: no available ports N`。排查顺序应为：先看该条日志确认是端口耗尽，再怀疑绑定地址。
+  - **不要把 `turnutils_uclient` 的 508 当成故障复现**：它默认一次申请多路会话，会瞬间打满小端口池；验证单路中继要用一次只发一个 Allocate 的探针。
+  - **coturn 容器与 frpc 抢端口**：两者同在 host 网络时，frpc 会占用映射段内的端口，coturn 再绑同一地址同端口就失败。让 coturn 监听 `127.0.0.1` 与 LAN IP 两个地址、frpc 指向 `127.0.0.1`，可避免冲突（中继端口仍绑 LAN IP）。
 - **`shared` 只承载 HTTPS 发布**：`shared site --upstream-port` 里的应用仍是普通 HTTP 上游，TLS 由 Caddy 终结；对外发布 HTTP 或 TCP 时不要走共享底座。
 - **同一本机端口号不算冲突**：归属按登记名 `port_name` 判定，多个站点可以共用同一个本机 TLS 端口。
 

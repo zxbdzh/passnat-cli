@@ -31,6 +31,9 @@
 > [!NOTE]
 > **Unofficial community project.** Not affiliated with PassNAT. Using the service requires your own authorized PassNAT account and SecretKey; installation and offline checks do not require credentials.
 
+> [!TIP]
+> **You need a PassNAT account.** This CLI does not provide the tunnel service itself. Sign-up: https://dashboard.passnat.com/reg?aff=vCFdFy
+
 ## Why PassNAT CLI
 
 Sharing a local feature should not expose an entire directory. Adding another demo should not mean starting another tunnel client that competes for the same connection.
