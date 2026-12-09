@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from passnat.core import Failure, load_state, save_state
-from passnat.preview import CADDY_INSTALL_RECORD, CADDY_MACOS_ARCHIVE_SHA256, CADDY_MACOS_ASSET, CADDY_RELEASE, CADDY_WINDOWS_ASSET, down, find_caddy, find_frpc, install_caddy, run, up
+from passnat.preview import CADDY_INSTALL_RECORD, CADDY_MACOS_ARCHIVE_SHA256, CADDY_MACOS_ASSET, CADDY_RELEASE, CADDY_WINDOWS_ASSET, down, find_caddy, find_frpc, install_caddy, run, up, up_platform
 
 APP_FRPC = Path("PassNAT.app/Contents/MacOS/frpc")
 SYSTEM_FRPC = Path("/Applications") / APP_FRPC
@@ -607,7 +607,7 @@ class PreviewLifecycleTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def _make_client(self, fail_tcp=False):
+    def _make_client(self, fail_tcp=False, platform=False):
         class ClientDouble:
             def __init__(self):
                 self.rows = []
@@ -633,7 +633,22 @@ class PreviewLifecycleTests(unittest.TestCase):
             def request(self, path, method="GET", data=None, **kwargs):
                 self.calls.append((path, method, data))
                 if path == "/user/domain/list":
+                    if platform:
+                        return [{
+                            "id": 3,
+                            "domain": "example.com",
+                            "status": 1,
+                            "https": True,
+                            "type": 2,
+                            "certs": [{"id": 1, "names": ["*.example.com"], "expired": False, "ready": True}],
+                        }]
                     return [{"id": 3, "domain": "example.com", "status": 1}]
+                if path == "/user/tunnel/port/patch":
+                    row = next(item for item in self.rows if item["id"] == data["id"])
+                    # remote_port=0 是“不修改远端端口”的约定，不能写回行。
+                    row.update({key: value for key, value in data.items() if key not in ("id", "remote_port")})
+                    row["https_url"] = "https://app.example.com" if row.get("force_https") else ""
+                    return {}
                 if path == "/user/tunnel/port/add":
                     spec = dict(data["port_relation"][0])
                     if fail_tcp and spec["protocol"] == "tcp":
@@ -724,6 +739,47 @@ class PreviewLifecycleTests(unittest.TestCase):
         self.assertEqual(found.exception.code, "runtime_command_failed")
         self.assertFalse(client.deleted)
         self.assertEqual(load_state("demo", "preview-")["status"], "configured")
+
+    def test_up_platform_apply_creates_single_http_mapping_and_frpc(self):
+        client = self._make_client(platform=True)
+        with patch("passnat.preview.find_frpc", return_value="frpc.exe"), \
+             patch("passnat.preview.subprocess.run", return_value=type("R", (), {"returncode": 0})()):
+            result = up_platform(client, "demo", "T1", 5000, 3, "app", None, 54214, True)
+        self.assertTrue(result["configured"])
+        self.assertEqual(result["url"], "https://app.example.com/")
+        self.assertEqual(result["run"], ["passnat preview run demo frpc"])
+        rows = client.tunnel("T1")["proxy_info"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["protocol"], "http")
+        self.assertTrue(rows[0]["force_https"])
+        state = load_state("demo", "preview-")
+        self.assertEqual(state["mode"], "platform-tls")
+        self.assertEqual(state["url"], "https://app.example.com/")
+        self.assertTrue((self.home / "preview-demo.frpc.toml").is_file())
+        self.assertFalse((self.home / "preview-demo.Caddyfile").is_file())
+
+    def test_up_platform_rejects_multi_level_subdomain(self):
+        client = self._make_client(platform=True)
+        with self.assertRaises(Failure) as found:
+            up_platform(client, "demo", "T1", 5000, 3, "a.b", None, 54214, True)
+        self.assertEqual(found.exception.code, "invalid_domain")
+
+    def test_run_platform_rejects_proxy_component(self):
+        save_state("demo", {"mode": "platform-tls", "status": "configured", "tunnel_id": "T1", "proxy_names": ["p-http"], "frpc": "frpc"}, "preview-")
+        with self.assertRaises(Failure) as found:
+            run("demo", "proxy")
+        self.assertEqual(found.exception.code, "unsupported_component")
+
+    def test_down_platform_skips_caddy_stop(self):
+        client = self._make_client(platform=True)
+        save_state("demo", {"tunnel_id": "T1", "name": "demo", "status": "active"}, "create-")
+        with patch("passnat.preview.find_frpc", return_value="frpc.exe"), \
+             patch("passnat.preview.subprocess.run", return_value=type("R", (), {"returncode": 0})()):
+            up_platform(client, "demo", "T1", 5000, 3, "app", None, 54214, True)
+        with patch("passnat.preview._stop_preview_caddy") as stop:
+            removed = down(client, "demo", True)
+        self.assertTrue(removed["removed"])
+        stop.assert_not_called()
 
 
 if __name__ == "__main__":

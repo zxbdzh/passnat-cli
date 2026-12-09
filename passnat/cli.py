@@ -84,7 +84,8 @@ def parser() -> argparse.ArgumentParser:
     up.add_argument("name")
     up.add_argument("--tunnel", required=True)
     up.add_argument("--local-port", type=int, required=True)
-    up.add_argument("--public-port", type=int, required=True)
+    up.add_argument("--public-port", type=int, default=None, help="公网 HTTPS 入口端口；使用 --platform-tls 时固定由平台 443 入口提供，不需要指定")
+    up.add_argument("--platform-tls", action="store_true", help="使用平台托管 HTTPS：只建一条 HTTP 映射并开启强制 HTTPS，不需要 Caddy 或本地证书")
     up.add_argument("--challenge-port", type=int, default=18280)
     up.add_argument("--admin-port", type=int, default=54214)
     up.add_argument("--domain-id", type=int, required=True)
@@ -324,6 +325,12 @@ def dispatch(args):
         from . import preview
         if action == "down":
             return preview.down(client, args.name, args.apply)
+        if action == "up" and args.platform_tls:
+            if args.public_port is not None:
+                raise Failure("conflicting_mapping_options", "--platform-tls 使用平台 443 入口，不能再指定 --public-port。", 3)
+            return preview.up_platform(client, args.name, args.tunnel, args.local_port, args.domain_id, args.subdomain, args.frpc, args.admin_port, args.apply)
+        if args.public_port is None:
+            raise Failure("invalid_arguments", "需要 --public-port，或改用 --platform-tls。", 3)
         return preview.up(client, args.name, args.tunnel, args.local_port, args.public_port, args.challenge_port, args.admin_port, args.domain_id, args.subdomain, args.frpc, args.apply)
     raise Failure("unknown_command", "未知命令。", 3)
 

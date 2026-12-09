@@ -40,6 +40,7 @@ passnat plan --device same --protocol https --apps 2
 | HTTP / TCP / UDP | 按协议单独建隧道/映射（`--protocol http` / `--protocol tcp`） | 进入 Caddy HTTPS 共享流程 |
 | 不同设备 | 目标设备独立建隧道与独立 frpc 身份 | 复用同一隧道 ID、frpc 配置或进程身份 |
 
+- **平台托管优先**：`passnat domains check` 返回 `platform_https: true` 时，单个 HTTP 应用优先用 `preview up --platform-tls`，不再为该应用启动 Caddy；Caddy 保留给多站点、静态白名单和不支持平台证书的域名。
 - **UDP 当前不支持**：CLI 只实现 `http`、`https`、`tcp`；`plan` / `ports add` / `tunnels create` 收到 `udp` 会在读凭证前返回 `unsupported_protocol`（退出码 3）。不要用 shared/preview 假装支持，也不要静默降级成 TCP。
   - 这是 **CLI 层的本地拦截**（`cli.py` 的 `require_supported_protocol` 与 `core.add_port` 各有一处硬编码），**不代表平台不支持**：网页控制台的「创建隧道 → 协议」可以选 UDP，节点信息里 `disabled_udp: false` 表示节点未禁用 UDP，`POST /user/tunnel/add` 带 `protocol: "udp"` 能被接受并真正建立映射。
   - `config export --apply` 对 UDP 隧道会返回 `unsafe_proxy`（仅允许 http/https/tcp），需要配置时只能取平台原始接口 `/user/tunnel/config?tunnel_id=...` 的 TOML 原文，其中的 `metadatas.id` 是凭据，不得打印或落盘到共享位置。
@@ -79,6 +80,18 @@ passnat domains check --subdomain APP --domain-id DOMAIN_ID
 - 证书由平台自动签发和续期，实测为 Let's Encrypt `*.根域名`，TLS 1.3；HTTP 自动 301 到 HTTPS。
 - frpc 配置仍是普通 `type=http` 代理，不携带 plugin；旧 frpc 0.69.1 可正常使用。
 - 开启或改用平台托管后要重新拉取配置并重连隧道，改前会短暂断线。
+
+单应用最快路径（平台托管，不需要 Caddy）：
+
+```sh
+passnat tunnels create NAME --node-id NODE_ID --port-name NAME-http \
+  --protocol http --local-port APP_HTTP_PORT --subdomain SUB --domain-id DOMAIN_ID --apply
+passnat preview up NAME --tunnel TUNNEL_ID --local-port APP_HTTP_PORT \
+  --platform-tls --domain-id DOMAIN_ID --subdomain SUB [--frpc PATH] --apply
+passnat preview run NAME frpc
+```
+
+`preview up --platform-tls` 只建一条 HTTP 映射并开启强制 HTTPS，不生成 Caddyfile；`preview run NAME proxy` 在该模式下会被拒绝。需要 Caddy 的多站点共享、静态白名单或域名不支持平台证书时，继续使用下方现有流程。
 
 开启方式（CLI）：
 

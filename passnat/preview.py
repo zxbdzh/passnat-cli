@@ -19,7 +19,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from .core import Client, Failure, add_port, delete_port, ensure_home, filtered_config, load_state, matches, mutation_lock, owned_path, save_state, write_private
+from .core import Client, Failure, add_port, delete_port, ensure_home, filtered_config, load_state, matches, mutation_lock, owned_path, patch_port, platform_https, save_state, write_private
 
 CADDY_VERSION = "2.11.9"
 CADDY_RELEASE = f"https://github.com/caddyserver/caddy/releases/download/v{CADDY_VERSION}/"
@@ -265,6 +265,18 @@ http://{state["domain"]} {{
 '''
 
 
+def _frpc_config(raw: str, admin_port: int, admin_password: str) -> str:
+    # 管理接口只供本机停止当前预览；平台已下发 webServer 时拒绝覆盖。
+    # 原配置最后可能停留在 [transport.tls] 等表内，必须用显式表定义避免字段落入错误层级。
+    import tomllib
+    parsed = tomllib.loads(raw)
+    if "webServer" in parsed:
+        raise Failure("unsafe_config", "平台已提供管理接口，拒绝覆盖。", 3)
+    _, first_proxy = raw.split("[[proxies]]", 1)
+    common = raw.split("[[proxies]]", 1)[0].rstrip() + f'\n\n[webServer]\naddr = "127.0.0.1"\nport = {admin_port}\nuser = "preview"\npassword = {json.dumps(admin_password)}\n\n'
+    return common + "[[proxies]]" + first_proxy
+
+
 def up(client: Client, name: str, tunnel_id: str, local_port: int, public_port: int, challenge_port: int, admin_port: int, domain_id: int, subdomain: str, frpc: str | None, apply: bool) -> dict:
     from .core import port_number
     for port in (local_port, public_port, challenge_port, admin_port, admin_port + 1):
@@ -308,17 +320,9 @@ def up(client: Client, name: str, tunnel_id: str, local_port: int, public_port: 
     tcp = add_port(client, name + "-tcp", tunnel_id, tcp_spec, True)
     state["proxy_names"] = ([http["port"]["proxy_name"]] if http else []) + [tcp["port"]["proxy_name"]]
     raw = filtered_config(client.config(tunnel_id), set(state["proxy_names"]))
-    _, first_proxy = raw.split("[[proxies]]", 1)
     admin_password = state.get("frpc_admin_password") or __import__("secrets").token_urlsafe(30)
     state["frpc_admin_password"] = admin_password
-    # 管理接口只供本机停止当前预览；原桌面客户端无此配置，也不会被重载或接管。
-    # 原配置最后可能停留在 [transport.tls] 等表内，必须用显式表定义避免字段落入错误层级。
-    import tomllib
-    parsed = tomllib.loads(raw)
-    if "webServer" in parsed:
-        raise Failure("unsafe_config", "平台已提供管理接口，拒绝覆盖。", 3)
-    common = raw.split("[[proxies]]", 1)[0].rstrip() + f'\n\n[webServer]\naddr = "127.0.0.1"\nport = {admin_port + 1}\nuser = "preview"\npassword = {json.dumps(admin_password)}\n\n'
-    write_private(frpc_path, common + "[[proxies]]" + first_proxy)
+    write_private(frpc_path, _frpc_config(raw, admin_port + 1, admin_password))
     write_private(proxy_path, caddyfile(state))
     result = subprocess.run([state["frpc"], "verify", "-c", str(frpc_path)], capture_output=True, timeout=15)
     if result.returncode:
@@ -326,6 +330,81 @@ def up(client: Client, name: str, tunnel_id: str, local_port: int, public_port: 
     state["status"] = "configured"
     save_state(name, state, "preview-")
     return {"configured": True, "name": name, "url": state["url"], "frpc_config": str(frpc_path), "proxy_config": str(proxy_path), "run": [f"passnat preview run {name} proxy", f"passnat preview run {name} frpc"]}
+
+
+def up_platform(client: Client, name: str, tunnel_id: str, local_port: int, domain_id: int, subdomain: str, frpc: str | None, admin_port: int, apply: bool) -> dict:
+    """平台托管 HTTPS 预览：一条 HTTP 映射 + force_https，不需要本地 Caddy。"""
+    import re
+    from .core import port_number
+    port_number(local_port)
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,60}[a-z0-9])?", subdomain):
+        raise Failure("invalid_domain", "预览子域名格式无效。", 3)
+    domains = client.request("/user/domain/list")
+    selected = next((item for item in domains if item["id"] == domain_id and item.get("status") == 1), None)
+    if not selected:
+        raise Failure("domain_unavailable", "指定域名不存在或未启用。", 3)
+    # 与 domains check 共用同一套平台规则，避免 CLI 判断与实际签发条件不一致。
+    check = platform_https(selected, subdomain)
+    if not check["platform_https"]:
+        raise Failure("platform_https_unavailable", check.get("hint") or "该子域名不能使用平台托管 HTTPS。", 3)
+    port_name = name + "-http"
+    target_tunnel = client.tunnel(tunnel_id)
+    owned = load_state(port_name)
+    owned_ids = {owned["port_id"]} if owned and owned.get("tunnel_id") == tunnel_id and owned.get("port_id") else set()
+    if any(row["id"] not in owned_ids for row in target_tunnel.get("proxy_info", [])):
+        raise Failure("shared_tunnel_refused", "该隧道含有其他服务，禁止为预览启动第二个客户端；请新建独立隧道。", 3)
+    spec = {"local_ip": "127.0.0.1", "local_port": local_port, "protocol": "http", "remote_port": 80, "sub_domain": subdomain, "domain_id": domain_id}
+    state = {
+        "name": name,
+        "mode": "platform-tls",
+        "tunnel_id": tunnel_id,
+        "local_port": local_port,
+        "domain_id": domain_id,
+        "subdomain": subdomain,
+        "domain": check["hostname"],
+        "url": check["https_url"] + "/",
+        # 平台 HTTPS 固定从 443 进入，映射本身走 HTTP 80。
+        "public_port": 443,
+        "admin_port": admin_port,
+        "public_ip": target_tunnel["node_info"]["remote_ip"],
+    }
+    old = load_state(name, "preview-")
+    if old:
+        if any(old.get(key) != state[key] for key in ("mode", "tunnel_id", "local_port", "domain_id", "subdomain")):
+            raise Failure("preview_conflict", "同名预览已有其他参数，请使用新的预览名称。", 3)
+        state = dict(old, **state)
+    frpc_path, _ = paths(name)
+    if not apply:
+        return {
+            "dry_run": True,
+            "mode": "platform-tls",
+            "preview": state,
+            "http": add_port(client, port_name, tunnel_id, spec, False),
+            "force_https": True,
+            "changes_application_source": False,
+        }
+    state["frpc"] = find_frpc(frpc)
+    state["status"] = "preparing"
+    save_state(name, state, "preview-")
+    port = add_port(client, port_name, tunnel_id, spec, True)["port"]
+    # 平台在 HTTP 映射上开启强制 HTTPS 后自动签发证书；这里只需写开关。
+    patched = patch_port(client, port_name, True, False, True)
+    current = patched.get("current") or {}
+    if not current.get("force_https"):
+        raise Failure("reconciliation_required", "映射已创建，但强制 HTTPS 尚未确认；可稍后重试或下线回收。")
+    state["https_url"] = current.get("https_url") or check["https_url"]
+    state["url"] = state["https_url"].rstrip("/") + "/"
+    state["proxy_names"] = [port["proxy_name"]]
+    raw = filtered_config(client.config(tunnel_id), set(state["proxy_names"]))
+    admin_password = state.get("frpc_admin_password") or __import__("secrets").token_urlsafe(30)
+    state["frpc_admin_password"] = admin_password
+    write_private(frpc_path, _frpc_config(raw, admin_port + 1, admin_password))
+    result = subprocess.run([state["frpc"], "verify", "-c", str(frpc_path)], capture_output=True, timeout=15)
+    if result.returncode:
+        raise Failure("invalid_config", "frpc 未通过预览配置校验，端口已记录可回收。")
+    state["status"] = "configured"
+    save_state(name, state, "preview-")
+    return {"configured": True, "mode": "platform-tls", "name": name, "url": state["url"], "frpc_config": str(frpc_path), "run": [f"passnat preview run {name} frpc"]}
 
 
 def run(name: str, component: str) -> dict:
@@ -344,6 +423,8 @@ def _run(name: str, component: str) -> dict:
     frpc_path, proxy_path = paths(name)
     env = os.environ.copy()
     if component == "proxy":
+        if state.get("mode") == "platform-tls":
+            raise Failure("unsupported_component", "平台托管模式不需要本地代理；只运行 frpc。", 3)
         env["XDG_DATA_HOME"] = str(ensure_home() / "caddy-data")
         env["XDG_CONFIG_HOME"] = str(ensure_home() / "caddy-config")
         command = [state["caddy"], "run", "--config", str(proxy_path), "--adapter", "caddyfile"]
@@ -489,7 +570,8 @@ def down(client: Client, name: str, apply: bool) -> dict:
         stopped = subprocess.run([state["frpc"], "stop", "-c", str(config)], capture_output=True, timeout=15)
         if stopped.returncode:
             raise Failure("runtime_command_failed", "停止预览 frpc 失败，未继续回收隧道。")
-    _stop_preview_caddy(state)
+    if state.get("mode") != "platform-tls":
+        _stop_preview_caddy(state)
     client.request("/user/tunnel/del?" + urllib.parse.urlencode({"tid": state["tunnel_id"]}), "DELETE")
     remaining = client.request("/user/tunnel/list?page=1&size=100")
     if any(item["tunnel_id"] == state["tunnel_id"] for item in remaining):
