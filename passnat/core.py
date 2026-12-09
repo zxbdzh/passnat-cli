@@ -352,6 +352,55 @@ def matches(row: dict, spec: dict) -> bool:
     return not spec.get("sub_domain") or str(row.get("domain", "")).startswith(spec["sub_domain"] + ".")
 
 
+def platform_https(record: dict, subdomain: str) -> dict:
+    # 平台托管 HTTPS 挂在 HTTP 映射上；判断规则与控制台保持一致：
+    # 根域名已开 HTTPS，且证书精确覆盖完整域名，或 *.根域名 覆盖一层子域名。
+    domain = record.get("domain") or ""
+    hostname = f"{subdomain}.{domain}"
+    result = {
+        "domain": domain,
+        "domain_type": record.get("type"),
+        "subdomain": subdomain,
+        "hostname": hostname,
+        "platform_https": False,
+        "https_url": None,
+        "reason": None,
+        "hint": None,
+        "cert": None,
+    }
+    if "." in subdomain:
+        # 平台通配符与控制台都只接受一级子域名，多级无法被 *.根域名 覆盖。
+        result.update(reason="multi_level_subdomain", hint="平台只支持一级子域名：请改用 app.根域名 的形式。")
+        return result
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,60}[a-z0-9])?", subdomain):
+        raise Failure("invalid_domain", "子域名只能包含小写字母、数字和连字符，且不能以连字符开头或结尾。", 3)
+    if not record.get("https"):
+        # 自定义域名需先在域名管理上传证书；平台域名只能等平台开启。
+        hint = "该域名尚未开启 HTTPS；请先在平台「域名管理」上传证书。" if record.get("type") == 1 else "该域名尚未提供平台 HTTPS，请改用其他已开启 HTTPS 的域名。"
+        result.update(reason="domain_https_disabled", hint=hint)
+        return result
+    cert = next(
+        (item for item in record.get("certs") or [] if any(name == hostname or name == f"*.{domain}" for name in item.get("names") or [])),
+        None,
+    )
+    if not cert:
+        if record.get("certs"):
+            reason, hint = "cert_not_covering", "现有证书没有覆盖该子域名；请改用单级子域名，或上传包含该名字的证书。"
+        elif record.get("type") == 1:
+            reason, hint = "no_certificate", "该域名没有证书；请先在平台「域名管理」上传证书。"
+        else:
+            reason, hint = "no_certificate", "平台暂未为该域名提供证书。"
+        result.update(reason=reason, hint=hint)
+        return result
+    result.update(
+        platform_https=True,
+        reason="ok",
+        https_url=f"https://{hostname}",
+        cert={key: cert.get(key) for key in ("id", "source", "names", "issuer", "not_before", "not_after", "expired", "ready")},
+    )
+    return result
+
+
 def add_port(client: Client, name: str, tunnel_id: str, spec: dict, apply: bool) -> dict:
     owned_path("port-" + name)
     state = load_state(name)

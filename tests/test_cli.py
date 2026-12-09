@@ -463,5 +463,37 @@ class NetworkErrorOutputTests(unittest.TestCase):
         self.assertNotIn("SECRET", raw)
 
 
+class DomainsCheckDispatchTests(unittest.TestCase):
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+
+        def request(self, path, method="GET", data=None, **kwargs):
+            self.calls.append(path)
+            return [{
+                "id": 552,
+                "domain": "3q.hair",
+                "type": 2,
+                "https": True,
+                "certs": [{"id": 2, "names": ["*.3q.hair"], "issuer": "YE1", "expired": False, "ready": True}],
+            }]
+
+    def test_domains_check_reads_domain_list_and_reports_platform_https(self):
+        fake = self.FakeClient()
+        with patch("passnat.cli.Client", return_value=fake):
+            data = dispatch(Namespace(resource="domains", action="check", subdomain="app", domain_id=552))
+        self.assertEqual(fake.calls, ["/user/domain/list"])
+        self.assertTrue(data["platform_https"])
+        self.assertEqual(data["https_url"], "https://app.3q.hair")
+
+    def test_domains_check_rejects_unknown_domain_id(self):
+        fake = self.FakeClient()
+        with patch("passnat.cli.Client", return_value=fake):
+            with self.assertRaises(Failure) as found:
+                dispatch(Namespace(resource="domains", action="check", subdomain="app", domain_id=999))
+        self.assertEqual(found.exception.code, "domain_unavailable")
+        self.assertEqual(found.exception.exit_code, 3)
+
+
 if __name__ == "__main__":
     unittest.main()

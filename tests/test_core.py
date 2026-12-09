@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import passnat.core as core
-from passnat.core import Client, Failure, NoRedirect, add_port, create_tunnel, credential, delete_port, filtered_config, keychain_load, keychain_store, load_state, load_stored_credential, marker, matches, mutation_lock, owned_path, redact, save_credential, save_state, write_private
+from passnat.core import Client, Failure, NoRedirect, add_port, create_tunnel, credential, delete_port, filtered_config, keychain_load, keychain_store, load_state, load_stored_credential, marker, matches, mutation_lock, owned_path, platform_https, redact, save_credential, save_state, write_private
 from passnat.preview import caddyfile, down, run, up
 
 
@@ -713,6 +713,59 @@ class KeychainTests(unittest.TestCase):
         self.assertEqual(added_payloads, [b"MEM-SECRET"])
         self.assertEqual(len(freed), 1)
         self.assertEqual(released, [0x1001, 0x1002])
+
+
+class PlatformHttpsTests(unittest.TestCase):
+    def record(self, **overrides):
+        record = {
+            "id": 552,
+            "domain": "3q.hair",
+            "type": 2,
+            "https": True,
+            "certs": [{"id": 2, "names": ["*.3q.hair"], "issuer": "YE1", "not_after": 1804340194000, "expired": False, "ready": True}],
+        }
+        record.update(overrides)
+        return record
+
+    def test_wildcard_covers_single_level_subdomain(self):
+        result = platform_https(self.record(), "pntest-1209")
+        self.assertTrue(result["platform_https"])
+        self.assertEqual(result["https_url"], "https://pntest-1209.3q.hair")
+        self.assertEqual(result["reason"], "ok")
+
+    def test_multi_level_subdomain_is_rejected(self):
+        # 通配符只覆盖一层，多级子域名平台不支持。
+        result = platform_https(self.record(), "a.b")
+        self.assertFalse(result["platform_https"])
+        self.assertEqual(result["reason"], "multi_level_subdomain")
+
+    def test_domain_without_https_is_rejected(self):
+        # 自定义域名未上传证书时 https=false，需先到域名管理处理。
+        result = platform_https(self.record(domain="zxbdwy.online", type=1, certs=[], https=False), "app")
+        self.assertFalse(result["platform_https"])
+        self.assertEqual(result["reason"], "domain_https_disabled")
+        self.assertIn("域名管理", result["hint"])
+
+    def test_missing_certificate_for_custom_domain(self):
+        result = platform_https(self.record(domain="zxbdwy.online", type=1, https=True, certs=[]), "app")
+        self.assertFalse(result["platform_https"])
+        self.assertEqual(result["reason"], "no_certificate")
+        self.assertIn("上传证书", result["hint"])
+
+    def test_certificate_not_covering_other_domain(self):
+        # 有证书但属于另一个根域名，不能拿来兜底。
+        result = platform_https(self.record(certs=[{"id": 9, "names": ["*.odn.cc"]}]), "app")
+        self.assertFalse(result["platform_https"])
+        self.assertEqual(result["reason"], "cert_not_covering")
+
+    def test_exact_certificate_name_is_accepted(self):
+        result = platform_https(self.record(certs=[{"id": 9, "names": ["app.3q.hair"]}]), "app")
+        self.assertTrue(result["platform_https"])
+
+    def test_invalid_subdomain_fails_before_result(self):
+        with self.assertRaises(Failure) as found:
+            platform_https(self.record(), "Bad_Sub")
+        self.assertEqual(found.exception.code, "invalid_domain")
 
 
 if __name__ == "__main__":

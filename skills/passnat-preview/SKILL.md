@@ -50,6 +50,38 @@ passnat plan --device same --protocol https --apps 2
 - **`shared` 只承载 HTTPS 发布**：`shared site --upstream-port` 里的应用仍是普通 HTTP 上游，TLS 由 Caddy 终结；对外发布 HTTP 或 TCP 时不要走共享底座。
 - **同一本机端口号不算冲突**：归属按登记名 `port_name` 判定，多个站点可以共用同一个本机 TLS 端口。
 
+## 平台托管 HTTPS（先判断能否用）
+
+平台已提供 HTTPS 自动签发与续期，挂在 `protocol=http` 的映射上；开启后映射行 `https_url` 非空，控制台显示为 HTTP/HTTPS，不再需要本地 Caddy 或 ACME 挑战。
+
+先做只读判断：
+
+```sh
+passnat domains check --subdomain APP --domain-id DOMAIN_ID
+```
+
+三条硬条件（与平台控制台一致）：
+
+1. 根域名 `https: true`。
+2. 证书精确覆盖完整域名，或 `*.<根域名>` 覆盖一层子域名。
+3. 子域名只能是一级：`app.3q.hair` 可以，`a.b.3q.hair` 和裸根域名不行。
+
+结果解读：
+
+- `platform_https: true`：可用。后续按 HTTP 映射处理，不再进入 Caddy HTTPS 流程。
+- `multi_level_subdomain`：改用一级子域名，平台不支持多级。
+- `domain_https_disabled` / `no_certificate`：自定义域名（`type: 1`）先到平台「域名管理」上传证书；平台域名（`type: 2`）只能换已开 HTTPS 的域名。
+- `cert_not_covering`：现有证书没覆盖该名字，换子域名或上传包含它的证书。
+
+平台托管的实际行为（2026-12 实测）：
+
+- 创建 `protocol=http` 映射后，在平台开启「强制 HTTPS」或「改用平台托管」；`https_url` 变为 `https://<子域名>.<根域名>`。
+- 证书由平台自动签发和续期，实测为 Let's Encrypt `*.根域名`，TLS 1.3；HTTP 自动 301 到 HTTPS。
+- frpc 配置仍是普通 `type=http` 代理，不携带 plugin；旧 frpc 0.69.1 可正常使用。
+- 开启或改用平台托管后要重新拉取配置并重连隧道，改前会短暂断线。
+
+CLI 目前没有一键开启平台托管的命令；`domains check` 只负责判断。需要开启时在控制台操作，再用 `passnat tunnels get --tunnel TUNNEL_ID` 核对 `https_url`。不支持平台托管的域名继续使用下方 Caddy 自管证书流程。
+
 ## 用户报告「frpc 未找到」时
 
 先核实，再下结论：

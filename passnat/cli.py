@@ -7,7 +7,7 @@ import sys
 import urllib.error
 
 from . import __version__
-from .core import Client, Failure, SCHEMA_VERSION, add_port, create_tunnel, credential_store_available, delete_port, filtered_config, mutation_lock, owned_path, port_number, redact, save_credential, write_private
+from .core import Client, Failure, SCHEMA_VERSION, add_port, create_tunnel, credential_store_available, delete_port, filtered_config, mutation_lock, owned_path, platform_https, port_number, redact, save_credential, write_private
 
 
 class Parser(argparse.ArgumentParser):
@@ -42,6 +42,9 @@ def parser() -> argparse.ArgumentParser:
     create.add_argument("--apply", action="store_true")
     domains = groups.add_parser("domains", help="查询可用于 HTTP 映射的域名").add_subparsers(dest="action", required=True)
     domains.add_parser("list")
+    domains_check = domains.add_parser("check", help="只读判断子域名能否使用平台托管 HTTPS")
+    domains_check.add_argument("--subdomain", required=True)
+    domains_check.add_argument("--domain-id", required=True, type=int)
     tools = groups.add_parser("tools", help="安装校验过的预览代理").add_subparsers(dest="action", required=True)
     tools.add_parser("install-caddy")
     ports = groups.add_parser("ports", help="添加或回收本工具拥有的 HTTP/TCP 端口").add_subparsers(dest="action", required=True)
@@ -276,6 +279,12 @@ def dispatch(args):
             return create_tunnel(client, args.name, args.node_id, args.port_name, create_spec, args.apply)
         return client.request("/user/tunnel/list?page=1&size=100") if action == "list" else client.tunnel(args.tunnel)
     if resource == "domains":
+        if action == "check":
+            records = client.request("/user/domain/list")
+            record = next((item for item in records if item.get("id") == args.domain_id), None)
+            if not record:
+                raise Failure("domain_unavailable", "指定域名不存在。", 3)
+            return platform_https(record, args.subdomain)
         return client.request("/user/domain/list")
     if resource == "ports":
         if action == "list":
