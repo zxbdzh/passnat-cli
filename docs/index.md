@@ -51,6 +51,24 @@ passnat shared status YOUR_SHARED_NAME
 
 共享模式统一管理一个 frpc 和一个 Caddy，新站点通过热重载加入。需要隔离时，也支持专用预览。静态页面只开放明确列出的 HTML，而不是整个目录。
 
+## 平台托管 HTTPS
+
+平台域名已支持自动签发、自动续期的 HTTPS。先判断子域名是否满足条件：
+
+```sh
+passnat domains check --subdomain APP --domain-id DOMAIN_ID
+```
+
+返回 `platform_https: true` 后，用一条 HTTP 映射即可获得可信 HTTPS，不需要本地 Caddy 或证书：
+
+```sh
+passnat preview up NAME --tunnel TUNNEL_ID --local-port APP_HTTP_PORT \
+  --platform-tls --domain-id DOMAIN_ID --subdomain APP --apply
+passnat preview run NAME frpc
+```
+
+子域名只能是一级；多级子域名、裸根域名或未上传证书的自定义域名，继续使用 Caddy 自管证书流程。
+
 ## 密钥留在本机
 
 - 仓库不提供 SecretKey、共享账号或真实运行配置。

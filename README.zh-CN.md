@@ -59,11 +59,44 @@ passnat plan --device same --protocol https --apps 2
 | 场景 | 使用 | 不要 |
 | :--- | :--- | :--- |
 | **同一设备、多个 HTTPS 应用** | 复用一套底座：`shared site` 登记，`shared sync --reload --apply` 热加载；首条映射用 `tunnels create --caddy-tls-port` | 不要为第二个应用再建一条隧道或第二个 frpc |
-| **同一设备、单个 HTTPS 应用** | 独立 `preview up`：先用 `tunnels create --port-name <NAME>-tcp --caddy-tls-port 443` 登记隧道首条映射，执行 `preview up NAME --public-port 443 ... --apply`，再启动 `preview run NAME proxy` 和 `preview run NAME frpc` | 不要自动套用共享复用 |
+| **同一设备、单个 HTTPS 应用** | 域名通过 `domains check` 时优先 `preview up --platform-tls`：一条 HTTP 映射 + 强制 HTTPS，只运行 frpc；否则用独立 `preview up`：先用 `tunnels create --port-name <NAME>-tcp --caddy-tls-port 443` 登记隧道首条映射，执行 `preview up NAME --public-port 443 ... --apply`，再启动 `preview run NAME proxy` 和 `preview run NAME frpc` | 不要自动套用共享复用 |
 | **HTTP / TCP / UDP** | HTTP：`tunnels create --protocol http`；TCP：在已有隧道上用 `ports add --protocol tcp --remote-port …`，TCP 不能作为 `tunnels create` 的首条映射；UDP 当前不支持，CLI 返回 `unsupported_protocol` | 不要进入 Caddy HTTPS 共享流程，也不要假装 TCP 能作为首条映射或 UDP 可用 |
 | **不同设备** | 目标设备独立建隧道与独立 frpc 身份 | 不要复用同一隧道 ID、frpc 配置或进程身份 |
 
 同一本机端口号不构成冲突：归属按登记名 `port_name` 判定，不按数字端口判定。
+
+## 平台托管 HTTPS
+
+平台已支持自动签发、自动续期的 HTTPS，挂在 HTTP 映射上。域名满足条件时，不需要本地 Caddy 或证书：
+
+```sh
+# 1. 先判断子域名能否使用平台证书（只读）
+passnat domains check --subdomain APP --domain-id DOMAIN_ID
+
+# 2. 建一条 HTTP 映射
+passnat tunnels create NAME --node-id NODE_ID --port-name NAME-http \
+  --protocol http --local-port APP_HTTP_PORT --subdomain APP --domain-id DOMAIN_ID --apply
+
+# 3. 平台托管预览；只运行 frpc，不需要 proxy
+passnat preview up NAME --tunnel TUNNEL_ID --local-port APP_HTTP_PORT \
+  --platform-tls --domain-id DOMAIN_ID --subdomain APP --apply
+passnat preview run NAME frpc
+```
+
+条件：
+
+- 根域名在 `passnat domains list` 中 `https: true`，且证书精确覆盖完整域名，或 `*.<根域名>` 覆盖一层子域名。
+- 子域名只能是一级：`app.3q.hair` 可以，`a.b.3q.hair` 和裸根域名不行。
+- 自定义域名需先在平台「域名管理」上传证书；平台域名只能换已开启 HTTPS 的域名。
+
+已有映射可以单独调整：
+
+```sh
+passnat ports patch PORT_NAME --force-https --apply    # HTTP 映射开启平台 HTTPS
+passnat ports platform-cert PORT_NAME --apply          # 自托管 HTTPS 映射迁移到平台托管
+```
+
+`platform-cert` 只接受自托管 `https` 映射，切换会断线重连并需要重新拉取 frpc 配置。多站点共享、静态白名单或域名不支持平台证书时，继续使用下方的 Caddy 流程。
 
 ## 项目架构
 

@@ -59,11 +59,44 @@ passnat plan --device same --protocol https --apps 2
 | Scenario | Use | Do not |
 | :--- | :--- | :--- |
 | **Same device, multiple HTTPS apps** | Reuse one base: register with `shared site`, hot-reload with `shared sync --reload --apply`; create the first mapping with `tunnels create --caddy-tls-port` | Create a second tunnel or a second frpc for the next app |
-| **Same device, single HTTPS app** | Dedicated `preview up`: register the tunnel's first mapping with `tunnels create --port-name <NAME>-tcp --caddy-tls-port 443`, run `preview up NAME --public-port 443 ... --apply`, then start `preview run NAME proxy` and `preview run NAME frpc` | Auto-apply shared reuse |
+| **Same device, single HTTPS app** | When `domains check` passes, prefer `preview up --platform-tls`: one HTTP mapping plus forced HTTPS, running only frpc. Otherwise use a dedicated `preview up`: register the tunnel's first mapping with `tunnels create --port-name <NAME>-tcp --caddy-tls-port 443`, run `preview up NAME --public-port 443 ... --apply`, then start `preview run NAME proxy` and `preview run NAME frpc` | Auto-apply shared reuse |
 | **HTTP / TCP / UDP** | HTTP: `tunnels create --protocol http`. TCP: `ports add --protocol tcp --remote-port …` on an existing tunnel — TCP cannot be a `tunnels create` first mapping. UDP is not supported and returns `unsupported_protocol` | Enter the Caddy HTTPS shared flow, or pretend TCP can be a first mapping or that UDP works |
 | **Different devices** | An independent tunnel and frpc identity on the target device | Reuse the same tunnel ID, frpc config, or process identity |
 
 The same local port number is not a conflict: ownership is keyed by the registration name (`port_name`), not by the numeric port.
+
+## Platform-managed HTTPS
+
+PassNAT can issue and renew HTTPS certificates automatically on an HTTP mapping. When the domain qualifies, no local Caddy or certificate is needed:
+
+```sh
+# 1. Check whether the subdomain can use a platform certificate (read-only).
+passnat domains check --subdomain APP --domain-id DOMAIN_ID
+
+# 2. Create one HTTP mapping.
+passnat tunnels create NAME --node-id NODE_ID --port-name NAME-http \
+  --protocol http --local-port APP_HTTP_PORT --subdomain APP --domain-id DOMAIN_ID --apply
+
+# 3. Create the platform-managed preview; only frpc runs, no proxy.
+passnat preview up NAME --tunnel TUNNEL_ID --local-port APP_HTTP_PORT \
+  --platform-tls --domain-id DOMAIN_ID --subdomain APP --apply
+passnat preview run NAME frpc
+```
+
+Requirements:
+
+- The root domain is `https: true` in `passnat domains list`, and a certificate exactly covers the full hostname or `*.<root domain>` covers one subdomain level.
+- The subdomain must be single-level: `app.3q.hair` works; `a.b.3q.hair` and the bare root domain do not.
+- A custom domain must have a certificate uploaded under the platform's domain management first; a platform domain can only switch to another HTTPS-enabled domain.
+
+Existing mappings can be adjusted separately:
+
+```sh
+passnat ports patch PORT_NAME --force-https --apply    # enable platform HTTPS on an HTTP mapping
+passnat ports platform-cert PORT_NAME --apply          # migrate a self-managed HTTPS mapping
+```
+
+`platform-cert` only accepts a self-managed `https` mapping; switching reconnects the tunnel and requires fetching the frpc configuration again. Keep using the Caddy flow below for multi-site sharing, static allowlists, or domains without platform certificates.
 
 ## Architecture
 
