@@ -7,7 +7,7 @@ import sys
 import urllib.error
 
 from . import __version__
-from .core import Client, Failure, SCHEMA_VERSION, add_port, create_tunnel, credential_store_available, delete_port, filtered_config, mutation_lock, owned_path, platform_https, port_number, redact, save_credential, write_private
+from .core import Client, Failure, SCHEMA_VERSION, add_port, create_tunnel, credential_store_available, delete_port, filtered_config, mutation_lock, owned_path, patch_port, platform_cert, platform_https, port_number, redact, save_credential, write_private
 
 
 class Parser(argparse.ArgumentParser):
@@ -63,6 +63,16 @@ def parser() -> argparse.ArgumentParser:
     remove = ports.add_parser("delete")
     remove.add_argument("name")
     remove.add_argument("--apply", action="store_true")
+    patch = ports.add_parser("patch", help="修改本工具登记的 HTTP/HTTPS 映射开关")
+    patch.add_argument("name")
+    patch.add_argument("--force-https", dest="force_https", action="store_true", default=None, help="开启强制 HTTPS：http 请求自动跳转 https")
+    patch.add_argument("--no-force-https", dest="force_https", action="store_false", help="关闭强制 HTTPS")
+    patch.add_argument("--local-https", dest="local_https", action="store_true", default=None, help="本地服务本身是 HTTPS（仅 HTTP 映射）")
+    patch.add_argument("--no-local-https", dest="local_https", action="store_false", help="本地服务是普通 HTTP")
+    patch.add_argument("--apply", action="store_true")
+    cert = ports.add_parser("platform-cert", help="把本工具登记的自管证书映射改用平台托管 HTTPS")
+    cert.add_argument("name")
+    cert.add_argument("--apply", action="store_true")
     config = groups.add_parser("config", help="导出指定映射的私有 frpc 配置").add_subparsers(dest="action", required=True)
     export = config.add_parser("export")
     export.add_argument("name")
@@ -291,6 +301,10 @@ def dispatch(args):
             return client.tunnel(args.tunnel)["proxy_info"]
         if action == "delete":
             return delete_port(client, args.name, args.apply)
+        if action == "patch":
+            return patch_port(client, args.name, args.force_https, args.local_https, args.apply)
+        if action == "platform-cert":
+            return platform_cert(client, args.name, args.apply)
         if args.protocol in ("http", "https") and (not args.subdomain or not args.domain_id):
             raise Failure("invalid_arguments", "HTTP/HTTPS 映射需要 --subdomain 和 --domain-id。", 3)
         if args.protocol == "tcp" and not args.remote_port:

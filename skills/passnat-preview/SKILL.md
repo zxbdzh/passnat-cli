@@ -80,7 +80,20 @@ passnat domains check --subdomain APP --domain-id DOMAIN_ID
 - frpc 配置仍是普通 `type=http` 代理，不携带 plugin；旧 frpc 0.69.1 可正常使用。
 - 开启或改用平台托管后要重新拉取配置并重连隧道，改前会短暂断线。
 
-CLI 目前没有一键开启平台托管的命令；`domains check` 只负责判断。需要开启时在控制台操作，再用 `passnat tunnels get --tunnel TUNNEL_ID` 核对 `https_url`。不支持平台托管的域名继续使用下方 Caddy 自管证书流程。
+开启方式（CLI）：
+
+```sh
+# HTTP 映射：直接开强制 HTTPS，平台自动签发证书
+passnat ports patch PORT_NAME --force-https --apply
+
+# 自托管 HTTPS 映射：迁移到平台托管（仅 https 协议；会断线重连）
+passnat ports platform-cert PORT_NAME --apply
+```
+
+- `ports patch` 只操作本工具登记的端口，支持 `--force-https/--no-force-https`、`--local-https/--no-local-https`；TCP 映射没有这两个开关。
+- `ports platform-cert` 只接受 `protocol=https` 的自托管映射；普通 HTTP 映射请用 `ports patch --force-https`。迁移后平台会自动设 `local_https=true` 与 `force_https=true`。
+- 两者写入后都要重新拉取 frpc 配置并重连隧道；`passnat tunnels get --tunnel TUNNEL_ID` 返回的 `https_url` 是最终判据。
+- 不支持平台托管的域名继续使用下方 Caddy 自管证书流程。
 
 ## 用户报告「frpc 未找到」时
 

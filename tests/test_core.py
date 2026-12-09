@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import passnat.core as core
-from passnat.core import Client, Failure, NoRedirect, add_port, create_tunnel, credential, delete_port, filtered_config, keychain_load, keychain_store, load_state, load_stored_credential, marker, matches, mutation_lock, owned_path, platform_https, redact, save_credential, save_state, write_private
+from passnat.core import Client, Failure, NoRedirect, add_port, create_tunnel, credential, delete_port, filtered_config, keychain_load, keychain_store, load_state, load_stored_credential, marker, matches, mutation_lock, owned_path, patch_port, platform_cert, platform_https, redact, save_credential, save_state, write_private
 from passnat.preview import caddyfile, down, run, up
 
 
@@ -766,6 +766,146 @@ class PlatformHttpsTests(unittest.TestCase):
         with self.assertRaises(Failure) as found:
             platform_https(self.record(), "Bad_Sub")
         self.assertEqual(found.exception.code, "invalid_domain")
+
+
+class PatchClient:
+    # 模拟隧道详情与两个 PATCH 接口的最小远端。
+    def __init__(self, row):
+        self.row = copy.deepcopy(row)
+        self.calls = []
+        self.patch_error = None
+
+    def tunnel(self, tunnel_id):
+        return {"tunnel_id": tunnel_id, "proxy_info": [copy.deepcopy(self.row)]}
+
+    def request(self, path, method="GET", data=None, **kwargs):
+        self.calls.append((path, method, dict(data or {})))
+        if self.patch_error:
+            raise self.patch_error
+        if path == "/user/tunnel/port/patch":
+            self.row.update({key: value for key, value in data.items() if key != "id"})
+            return {}
+        if path == "/user/tunnel/port/platformCert":
+            # 平台托管会把 https 映射改成 http 映射，并自动开启强制 HTTPS。
+            self.row.update(protocol="http", remote_port=80, local_https=False, force_https=True, https_url="https://app.example.com")
+            return {}
+        raise AssertionError(f"unexpected request {method} {path}")
+
+
+class PatchPortTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.env = patch.dict(os.environ, {"PASSNAT_HOME": self.temp.name})
+        self.env.start()
+        self.row = {
+            "id": 101,
+            "proxy_name": "proxy-1",
+            "local_ip": "127.0.0.1",
+            "local_port": 5000,
+            "protocol": "http",
+            "remote_port": 80,
+            "remark": "pn:abc",
+            "domain": "app.example.com",
+            "force_https": False,
+            "local_https": False,
+            "https_url": "",
+        }
+        self.state = {
+            "tunnel_id": "T1",
+            "port_id": 101,
+            "proxy_name": "proxy-1",
+            "status": "active",
+            "spec": {"local_ip": "127.0.0.1", "local_port": 5000, "protocol": "http", "remote_port": 80, "remark": "pn:abc", "sub_domain": "app", "domain_id": 3},
+        }
+        save_state("demo-http", self.state)
+
+    def tearDown(self):
+        self.env.stop()
+        self.temp.cleanup()
+
+    def test_patch_dry_run_builds_platform_payload(self):
+        client = PatchClient(self.row)
+        result = patch_port(client, "demo-http", True, None, False)
+        self.assertTrue(result["dry_run"])
+        self.assertEqual(result["request"]["remote_port"], 0)
+        self.assertTrue(result["request"]["force_https"])
+        self.assertIn("local_https", result["request"])
+        self.assertEqual(client.calls, [])
+
+    def test_patch_applies_and_records_state(self):
+        client = PatchClient(self.row)
+        result = patch_port(client, "demo-http", True, None, True)
+        self.assertTrue(result["updated"])
+        self.assertTrue(client.row["force_https"])
+        self.assertEqual(client.calls[0][0], "/user/tunnel/port/patch")
+        self.assertEqual(client.calls[0][1], "PATCH")
+        self.assertTrue(load_state("demo-http")["https"]["force_https"])
+
+    def test_patch_unchanged_skips_write(self):
+        client = PatchClient(self.row)
+        result = patch_port(client, "demo-http", False, None, True)
+        self.assertTrue(result["unchanged"])
+        self.assertEqual(client.calls, [])
+
+    def test_patch_rejects_tcp_mapping(self):
+        self.row.update(protocol="tcp", remote_port=12345)
+        self.state["spec"].update(protocol="tcp", remote_port=12345)
+        save_state("demo-http", self.state)
+        with self.assertRaises(Failure) as found:
+            patch_port(PatchClient(self.row), "demo-http", True, None, False)
+        self.assertEqual(found.exception.code, "unsupported_protocol")
+
+    def test_patch_rejects_local_https_on_https_mapping(self):
+        self.row.update(protocol="https", remote_port=443)
+        self.state["spec"].update(protocol="https", remote_port=443)
+        save_state("demo-http", self.state)
+        with self.assertRaises(Failure) as found:
+            patch_port(PatchClient(self.row), "demo-http", None, True, False)
+        self.assertEqual(found.exception.code, "invalid_arguments")
+
+    def test_patch_refuses_externally_modified_mapping(self):
+        client = PatchClient(self.row)
+        client.row["local_port"] = 5001
+        with self.assertRaises(Failure) as found:
+            patch_port(client, "demo-http", True, None, False)
+        self.assertEqual(found.exception.code, "ownership_conflict")
+
+    def test_platform_cert_dry_run_marks_reconnect(self):
+        # 自托管 HTTPS 映射才允许迁移；这里把行改成 https 后再预演。
+        self.row.update(protocol="https", remote_port=443)
+        self.state["spec"].update(protocol="https", remote_port=443)
+        save_state("demo-http", self.state)
+        client = PatchClient(self.row)
+        result = platform_cert(client, "demo-http", False)
+        self.assertTrue(result["dry_run"])
+        self.assertTrue(result["reconnect_required"])
+        self.assertEqual(client.calls, [])
+
+    def test_platform_cert_rejects_plain_http_mapping(self):
+        with self.assertRaises(Failure) as found:
+            platform_cert(PatchClient(self.row), "demo-http", False)
+        self.assertEqual(found.exception.code, "invalid_arguments")
+        self.assertIn("--force-https", str(found.exception))
+
+    def test_platform_cert_updates_spec_after_protocol_switch(self):
+        self.row.update(protocol="https", remote_port=443)
+        self.state["spec"].update(protocol="https", remote_port=443)
+        save_state("demo-http", self.state)
+        client = PatchClient(self.row)
+        result = platform_cert(client, "demo-http", True)
+        self.assertTrue(result["platform_cert"])
+        self.assertEqual(result["current"]["https_url"], "https://app.example.com")
+        saved = load_state("demo-http")
+        self.assertEqual(saved["spec"]["remote_port"], 80)
+        self.assertEqual(saved["spec"]["protocol"], "http")
+        self.assertTrue(saved["https"]["force_https"])
+
+    def test_platform_cert_unchanged_when_already_managed(self):
+        self.row["https_url"] = "https://app.example.com"
+        client = PatchClient(self.row)
+        result = platform_cert(client, "demo-http", True)
+        self.assertTrue(result["unchanged"])
+        self.assertEqual(client.calls, [])
 
 
 if __name__ == "__main__":

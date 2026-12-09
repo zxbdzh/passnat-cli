@@ -579,6 +579,113 @@ def delete_port(client: Client, name: str, apply: bool) -> dict:
     return {"removed": True, "port_id": state["port_id"]}
 
 
+def _owned_port_row(client: Client, state: dict | None, verify_spec: bool = True) -> dict:
+    # 写入前重新核对远端归属，避免把已被外部改作他用的映射当成自己的。
+    if not state or not state.get("port_id"):
+        raise Failure("not_owned", "没有本工具创建的端口记录，拒绝修改。", 3)
+    rows = client.tunnel(state["tunnel_id"]).get("proxy_info", [])
+    row = next((item for item in rows if item.get("id") == state["port_id"]), None)
+    if not row:
+        raise Failure("not_found", "远端已找不到该映射，未修改。", 3)
+    if row.get("proxy_name") != state.get("proxy_name"):
+        raise Failure("ownership_conflict", "映射已被其他操作修改，拒绝修改。", 3)
+    if verify_spec and not matches(row, state.get("spec") or {}):
+        raise Failure("ownership_conflict", "映射参数已变化，拒绝修改。", 3)
+    return row
+
+
+def _https_state(row: dict) -> dict:
+    return {
+        "force_https": bool(row.get("force_https")),
+        "local_https": bool(row.get("local_https")),
+        "https_url": row.get("https_url") or None,
+    }
+
+
+def patch_port(client: Client, name: str, force_https: bool | None, local_https: bool | None, apply: bool) -> dict:
+    state = load_state(name)
+    row = _owned_port_row(client, state)
+    protocol = row.get("protocol")
+    if protocol not in ("http", "https"):
+        raise Failure("unsupported_protocol", "只有 HTTP/HTTPS 映射有 HTTPS 开关；TCP 映射不能修改。", 3)
+    if local_https is not None and protocol != "http":
+        # local_https 表示“本地服务是 HTTPS”，只存在于 HTTP 映射；HTTPS 映射本身就是本地 TLS。
+        raise Failure("invalid_arguments", "本地服务协议只适用于 HTTP 映射。", 3)
+    if force_https is None and local_https is None:
+        raise Failure("invalid_arguments", "至少指定 --force-https/--no-force-https 或 --local-https/--no-local-https 之一。", 3)
+    current = _https_state(row)
+    target = dict(current)
+    if force_https is not None:
+        target["force_https"] = force_https
+    if local_https is not None:
+        target["local_https"] = local_https
+    changed = target["force_https"] != current["force_https"] or (protocol == "http" and target["local_https"] != current["local_https"])
+    # 平台约定：HTTP/HTTPS 行用 remote_port=0 表示不改远端端口。
+    payload = {
+        "id": row["id"],
+        "local_ip": row.get("local_ip"),
+        "local_port": row.get("local_port"),
+        "remote_port": 0,
+        "remark": row.get("remark") or "",
+        "force_https": target["force_https"],
+    }
+    if protocol == "http":
+        payload["local_https"] = target["local_https"]
+    if not changed:
+        return {"unchanged": True, "name": name, "current": current, "request": payload}
+    if not apply:
+        return {"dry_run": True, "name": name, "current": current, "target": target, "endpoint": "/user/tunnel/port/patch", "request": payload}
+    error = None
+    try:
+        client.request("/user/tunnel/port/patch", "PATCH", payload)
+    except Failure as cause:
+        error = cause
+    # 超时不等于失败：写入后按 id 与代理名重新核对，开关已生效就按成功处理。
+    after = _https_state(_owned_port_row(client, state, verify_spec=False))
+    if after["force_https"] != target["force_https"] or (protocol == "http" and after["local_https"] != target["local_https"]):
+        raise error or Failure("reconciliation_required", "平台已响应，但 HTTPS 开关尚未生效，请稍后核对。")
+    state["https"] = after
+    save_state(name, state)
+    return {"updated": True, "name": name, "current": after, "request": payload}
+
+
+def platform_cert(client: Client, name: str, apply: bool) -> dict:
+    state = load_state(name)
+    row = _owned_port_row(client, state)
+    if row.get("https_url"):
+        return {"unchanged": True, "name": name, "current": _https_state(row)}
+    # 平台只允许“自托管的 HTTPS 映射”迁移到平台托管；普通 HTTP 映射应直接开 force_https。
+    if row.get("protocol") != "https":
+        raise Failure("invalid_arguments", "平台托管迁移只适用于自托管 HTTPS 映射；普通 HTTP 映射请改用 `passnat ports patch NAME --force-https --apply` 开启平台 HTTPS。", 3)
+    request = {"id": row["id"]}
+    if not apply:
+        return {
+            "dry_run": True,
+            "name": name,
+            "port_id": row["id"],
+            "current": _https_state(row),
+            "endpoint": "/user/tunnel/port/platformCert",
+            "request": request,
+            # 切换会重写隧道配置：在线客户端会断开重连，手写 frpc 配置必须重新拉取。
+            "reconnect_required": True,
+        }
+    error = None
+    try:
+        client.request("/user/tunnel/port/platformCert", "PATCH", request)
+    except Failure as cause:
+        error = cause
+    # 切换可能把 https 映射改成 http、远端端口改成 80，因此这里不再比对旧 spec。
+    after = _owned_port_row(client, state, verify_spec=False)
+    if not after.get("https_url"):
+        raise error or Failure("reconciliation_required", "平台已响应，但尚未返回 https_url，请稍后核对。")
+    spec = dict(state.get("spec") or {})
+    spec.update({key: after.get(key) for key in ("local_ip", "local_port", "protocol", "remote_port", "remark")})
+    state["spec"] = spec
+    state["https"] = _https_state(after)
+    save_state(name, state)
+    return {"platform_cert": True, "name": name, "current": _https_state(after), "reconnect_required": True}
+
+
 def _check_safe_proxy(proxy: dict) -> None:
     if proxy.get("plugin") or proxy.get("type") not in ("http", "https", "tcp"):
         raise Failure("unsafe_proxy", "仅允许直接 HTTP/HTTPS/TCP 代理，不执行配置中的插件。", 3)
