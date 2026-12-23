@@ -126,6 +126,13 @@ def parser() -> argparse.ArgumentParser:
     shared_run.add_argument("component", choices=["proxy", "frpc"])
     shared_status = shared.add_parser("status")
     shared_status.add_argument("name")
+    failover = shared.add_parser("failover", help="共享 HTTPS 节点自动切换；无参数查询本机状态，默认关闭")
+    failover.add_argument("name")
+    mode = failover.add_mutually_exclusive_group()
+    mode.add_argument("--enable", action="store_true", help="从下次 shared run NAME frpc 起监测并允许自动换节点")
+    mode.add_argument("--disable", action="store_true", help="停止自动换节点，不断开现有连接")
+    failover.add_argument("--exclusive", action="store_true", help="确认此隧道仅在本机运行；启用时必填")
+    failover.add_argument("--apply", action="store_true", help="保存开关；省略时仅预演")
     migration = shared.add_parser("migrate")
     migration.add_argument("name")
     migration.add_argument("--source", required=True)
@@ -254,6 +261,9 @@ def dispatch(args):
         from . import shared
         if action == "run":
             return shared.run(args.name, args.component)
+        if action == "failover":
+            from .failover import configure
+            return configure(args.name, args.enable, args.disable, args.exclusive, args.apply)
         client = Client()
         if action == "init":
             return shared.init(client, args.name, args.tunnel, args.tls_port, args.admin_port, args.challenge_port, args.apply)
@@ -265,7 +275,24 @@ def dispatch(args):
             return shared.migrate(client, args.name, args.source, args.site, args.upstream_port, args.apply)
         return shared.status(client, args.name)
     if resource == "schema":
-        return {"schema_version": SCHEMA_VERSION, "exit_codes": {"0": "success", "1": "runtime_or_api", "2": "authentication", "3": "validation"}, "credentials": "PASSNAT_SECRET_KEY, macOS Keychain, or Windows DPAPI", "writes": "--apply required; no POST retry", "https_mapping": "tunnels create requires an explicit --protocol (http or https --local-tls); for a Caddy TLS listener use --caddy-tls-port PORT (local_port=PORT, protocol=https, remote_port=443, no HTTP fallback); HTTP upstreams should use shared site --upstream-port or preview up", "protocols": ["http", "https", "tcp"], "unsupported_protocols": ["udp"], "reuse_policy": "same device + multiple HTTPS apps => one shared tunnel/Caddy/frpc (shared site + shared sync --reload --apply); single HTTPS app => independent tunnels create/preview up; HTTP/TCP/UDP => independent protocol tunnel, never the shared Caddy; different devices => independent tunnel and frpc identity. Use `passnat plan --device same|other --protocol ... --apps N` for a local-only decision.", "resources": ["auth", "account", "tunnels", "domains", "ports", "config", "tools", "preview", "shared", "plan"]}
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "exit_codes": {"0": "success", "1": "runtime_or_api", "2": "authentication", "3": "validation"},
+            "credentials": "PASSNAT_SECRET_KEY, macOS Keychain, or Windows DPAPI",
+            "writes": "--apply required to authorize changes. No POST retry.",
+            "shared_failover": {
+                "default": "off",
+                "authorize": "shared failover NAME --enable --exclusive --apply",
+                "monitor": "shared run NAME frpc",
+                "status": "shared failover NAME",
+                "disable": "shared failover NAME --disable --apply",
+            },
+            "https_mapping": "tunnels create requires an explicit --protocol (http or https --local-tls); for a Caddy TLS listener use --caddy-tls-port PORT (local_port=PORT, protocol=https, remote_port=443, no HTTP fallback); HTTP upstreams should use shared site --upstream-port or preview up",
+            "protocols": ["http", "https", "tcp"],
+            "unsupported_protocols": ["udp"],
+            "reuse_policy": "same device + multiple HTTPS apps => one shared tunnel/Caddy/frpc (shared site + shared sync --reload --apply); single HTTPS app => independent tunnels create/preview up; HTTP/TCP/UDP => independent protocol tunnel, never the shared Caddy; different devices => independent tunnel and frpc identity. Use `passnat plan --device same|other --protocol ... --apps N` for a local-only decision.",
+            "resources": ["auth", "account", "tunnels", "domains", "ports", "config", "tools", "preview", "shared", "plan"],
+        }
     if resource == "tools":
         from .preview import install_caddy
         return install_caddy()

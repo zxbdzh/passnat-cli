@@ -143,6 +143,31 @@ class PortTests(unittest.TestCase):
         delete_port(self.client, "sample", True)
         self.assertEqual([row["id"] for row in self.client.rows], [9])
 
+    def test_state_replace_retries_only_windows_file_contention(self):
+        save_state("demo", {"running": True}, "watch-")
+        replace = os.replace
+        busy = PermissionError("busy")
+        busy.winerror = 5
+        attempts = []
+
+        def delayed(src, dest):
+            attempts.append(src)
+            if len(attempts) == 1:
+                raise busy
+            replace(src, dest)
+
+        with patch("os.replace", side_effect=delayed):
+            save_state("demo", {"running": False}, "watch-")
+        self.assertEqual(attempts, [attempts[0]] * 2)
+        self.assertFalse(load_state("demo", "watch-")["running"])
+
+        for error in (busy, PermissionError("denied")):
+            with patch("os.replace", side_effect=error) as blocked, self.assertRaises(PermissionError):
+                save_state("demo", {"running": True}, "watch-")
+            self.assertEqual(blocked.call_count, 5 if error is busy else 1)
+            self.assertFalse(load_state("demo", "watch-")["running"])
+            self.assertFalse(list(Path(self.temp.name).glob(".pending-*")))
+
     def test_invalid_path_is_rejected(self):
         with self.assertRaises(Failure):
             owned_path("../escape")

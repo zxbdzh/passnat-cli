@@ -15,6 +15,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from contextlib import contextmanager
+from time import sleep
+
+from . import __version__
 
 API = "https://api.passnat.com"
 SCHEMA_VERSION = "1"
@@ -63,7 +66,15 @@ def write_private(path: Path, content: str | bytes) -> None:
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(content.encode("utf-8") if isinstance(content, str) else content)
-        os.replace(tmp, path)
+        # Windows 读者可能短暂占用旧文件，只重试同一份本地替换，不重放平台请求。
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except OSError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 4:
+                    raise
+                sleep(0.02 * 2**attempt)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -281,7 +292,7 @@ class Client:
         if not path.startswith("/user/") or ".." in path or "\\" in path:
             raise Failure("invalid_endpoint", "只允许固定 PassNAT 用户接口。", 3)
         body = json.dumps(data).encode("utf-8") if data is not None else None
-        headers = {"Authorization": self.key, "Accept": "application/json", "User-Agent": "passnat-cli/0.1"}
+        headers = {"Authorization": self.key, "Accept": "application/json", "User-Agent": f"passnat-cli/{__version__}"}
         # 无请求体的 DELETE 使用查询参数，声明 JSON 会触发服务端空体解析。
         if body is not None:
             headers["Content-Type"] = "application/json"
@@ -502,7 +513,7 @@ def _reuse_created(client: Client, name: str, node_id: int, port_name: str, spec
             or port_state.get("proxy_name") not in (None, found[0].get("proxy_name"))
         ):
             raise Failure("state_conflict", "本地初始端口记录与远端映射不一致，拒绝复用。", 3)
-    # 远端隧道详情只提供 node_info（端口范围/地址），没有 node_id；节点只能按本地记录核对。
+    # 部分响应没有节点编号；返回最近一次经核实的本地登记，不把请求参数当成平台回执。
     return {"reused": True, "tunnel_id": tunnel_id, "name": name, "node_id": record["node_id"], "initial_port": found[0]}
 
 

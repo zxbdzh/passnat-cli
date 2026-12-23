@@ -11,6 +11,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 import urllib.parse
 import urllib.request
@@ -27,12 +28,17 @@ def state_for(name):
     return state
 
 
-def owned_records(tunnel):
+def registered_ports(tunnel_id):
     records = {}
     for path in ensure_home().glob('port-*.json'):
         item = json.loads(path.read_text('utf-8'))
-        if item.get('tunnel_id') == tunnel['tunnel_id'] and item.get('status') == 'active':
-            records[item.get('port_id')] = item
+        if item.get('tunnel_id') == tunnel_id and item.get('status') == 'active':
+            records[path.stem.removeprefix('port-')] = item
+    return records
+
+
+def owned_records(tunnel):
+    records = {item.get('port_id'): item for item in registered_ports(tunnel['tunnel_id']).values()}
     for row in tunnel.get('proxy_info', []):
         item = records.get(row['id'])
         if not item or not matches(row, item['spec']) or row.get('proxy_name') != item.get('proxy_name'):
@@ -140,6 +146,28 @@ def checked(command):
         raise Failure('runtime_command_failed', f'{Path(command[0]).name} {command[1]} 未成功，未输出私有详情。')
 
 
+def frpc_config(client, state, names):
+    raw = filtered_config(client.config(state['tunnel_id']), names)
+    if 'webServer' in tomllib.loads(raw):
+        raise Failure('unsafe_config', '平台配置已含管理接口，拒绝覆盖。', 3)
+    common, proxies = raw.split('[[proxies]]', 1)
+    return chr(10).join([common.rstrip(), '', '[webServer]', 'addr = "127.0.0.1"', f'port = {state["admin_port"] + 1}', 'user = "shared"', f'password = {json.dumps(state["frpc_admin_password"])}', '', '[[proxies]]' + proxies])
+
+
+def validate_config(command, suffix, content):
+    handle, path = tempfile.mkstemp(prefix='.validate-', suffix=suffix, dir=ensure_home())
+    try:
+        with os.fdopen(handle, 'wb') as stream:
+            stream.write(content.encode('utf-8'))
+        checked([*command, path])
+    finally:
+        # 校验出错时，清理失败不能覆盖原始错误。
+        try:
+            Path(path).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def sync(client, name, apply, reload=False):
     state = state_for(name)
     tunnel = client.tunnel(state['tunnel_id'])
@@ -155,33 +183,12 @@ def sync(client, name, apply, reload=False):
             raise Failure('reconciliation_required', '存在未完成的站点或缺失映射。', 3)
     if not apply:
         return dict(dry_run=True, site_count=len(state['sites']), proxy_count=len(names), reload=reload)
-    raw = filtered_config(client.config(state['tunnel_id']), names)
-    if 'webServer' in tomllib.loads(raw):
-        raise Failure('unsafe_config', '平台配置已含管理接口，拒绝覆盖。', 3)
-    common, proxies = raw.split('[[proxies]]', 1)
-    frpc = chr(10).join([common.rstrip(), '', '[webServer]', 'addr = "127.0.0.1"', f'port = {state["admin_port"] + 1}', 'user = "shared"', f'password = {json.dumps(state["frpc_admin_password"])}', '', '[[proxies]]' + proxies])
+    frpc = frpc_config(client, state, names)
     caddy_text = caddy_config(state)
     caddy_path, frpc_path = config_paths(name)
-    # 先对临时候选配置执行 validate 与 verify，全部通过后再备份 .previous 并替换正式文件，
-    # 避免校验失败污染正式配置或重复失败时把最后有效备份覆盖成坏配置。
-    tmp_files = []
-    try:
-        for suffix, content in (('.Caddyfile', caddy_text), ('.frpc.toml', frpc)):
-            handle, tmp_name = tempfile.mkstemp(prefix='.validate-', suffix=suffix, dir=caddy_path.parent)
-            tmp_path = Path(tmp_name)
-            tmp_files.append(tmp_path)
-            with os.fdopen(handle, 'wb') as stream:
-                stream.write(content.encode('utf-8'))
-        tmp_caddy, tmp_frpc = tmp_files
-        checked([state['caddy'], 'validate', '--config', str(tmp_caddy), '--adapter', 'caddyfile'])
-        checked([state['frpc'], 'verify', '-c', str(tmp_frpc)])
-    finally:
-        for tmp_path in tmp_files:
-            # 临时校验文件清理失败不应覆盖前面 checked() 抛出的主要校验错误。
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+    # 两份都校验通过才替换，失败不能覆盖最后一份有效备份。
+    validate_config([state['caddy'], 'validate', '--adapter', 'caddyfile', '--config'], '.Caddyfile', caddy_text)
+    validate_config([state['frpc'], 'verify', '-c'], '.frpc.toml', frpc)
     for path in (caddy_path, frpc_path):
         if path.exists():
             write_private(path.with_suffix(path.suffix + '.previous'), path.read_bytes())
@@ -200,12 +207,49 @@ def sync(client, name, apply, reload=False):
     return dict(synced=True, reloaded=reload, site_count=len(state['sites']), proxy_count=len(names))
 
 
+def start_child(state, component, command, config):
+    values = [state['frpc_admin_password']]
+    for section in ('auth', 'metadatas'):
+        values.extend(str(value) for value in config.get(section, {}).values() if isinstance(value, (str, int)))
+    child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')
+    print(json.dumps(dict(event='started', component=component, pid=child.pid)), file=sys.stderr, flush=True)
+
+    def forward():
+        with child.stdout:
+            for line in child.stdout:
+                for value in values:
+                    if value:
+                        line = line.replace(value, '[REDACTED]')
+                sys.stderr.write(line)
+
+    # 持续排空管道，不让等待日志阻塞主线程的定时检查。
+    threading.Thread(target=forward).start()
+    return child
+
+
+def stop_child(child):
+    if child is not None and child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=5)
+
+
 def run(name, component):
     state = state_for(name)
     with mutation_lock(f'shared-{name}-{component}'):
         caddy_path, frpc_path = config_paths(name)
         if not caddy_path.is_file() or not frpc_path.is_file():
             raise Failure('not_synced', '请先执行 shared sync --apply。', 3)
+        if component == 'frpc':
+            change = load_state(name, 'change-') or {}
+            if state.get('failover') or change.get('stage') == 'submitted':
+                from .failover import Monitor, authorized
+                if state.get('failover') and not authorized(state):
+                    raise Failure('device_mismatch', '当前设备或隧道与独占授权不符。', 3)
+                return Monitor(name, Client()).run()
         config = tomllib.loads(frpc_path.read_text('utf-8'))
         if component == 'frpc':
             tunnel = Client().tunnel(state['tunnel_id'])
@@ -217,28 +261,14 @@ def run(name, component):
             command = [state['frpc'], '-c', str(frpc_path)]
         else:
             command = [state['caddy'], 'run', '--config', str(caddy_path), '--adapter', 'caddyfile']
-        values = [state['frpc_admin_password']]
-        for section in ('auth', 'metadatas'):
-            values.extend(str(value) for value in config.get(section, {}).values() if isinstance(value, (str, int)))
-        child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')
-        print(json.dumps(dict(event='started', component=component, pid=child.pid)), file=sys.stderr, flush=True)
+        child = start_child(state, component, command, config)
         try:
-            for line in child.stdout:
-                for value in values:
-                    if value:
-                        line = line.replace(value, '[REDACTED]')
-                sys.stderr.write(line)
             code = child.wait()
             if code:
                 raise Failure('runtime_exit', f'共享 {component} 退出码 {code}。')
             return dict(stopped=True, component=component)
         except KeyboardInterrupt:
-            child.terminate()
-            try:
-                child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait(timeout=5)
+            stop_child(child)
             return dict(stopped=True, component=component)
 
 
@@ -258,6 +288,8 @@ def status(client, name):
     state = state_for(name)
     tunnel = client.tunnel(state['tunnel_id'])
     result = dict(name=name, connected=tunnel['status'] == 1, proxy_count=len(tunnel['proxy_info']), sites=[])
+    from . import failover
+    result['failover'] = failover.status(state)
     for site_name, site in state['sites'].items():
         item = dict(name=site_name, url='https://' + site['domain'] + '/')
         try:
