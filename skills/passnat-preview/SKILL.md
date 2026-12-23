@@ -1,6 +1,6 @@
 ---
 name: passnat-preview
-description: 使用 PassNAT CLI 分享本机服务的 HTTPS 预览，处理共享隧道、独立预览、静态 HTML 白名单、状态检查与安全回收。
+description: 使用 PassNAT CLI 分享本机服务的 HTTPS 预览，处理共享隧道、独立预览、静态 HTML 白名单、节点故障转移、状态检查与安全回收。
 compatibility: Python 3.11+、PassNAT CLI、frpc、受管 Caddy；Windows amd64 与 macOS Apple Silicon（arm64）；Windows 支持 DPAPI 凭证保存。
 ---
 
@@ -173,6 +173,12 @@ curl -fsS https://APP_SUBDOMAIN.DOMAIN/
 ```
 
 交付前应同时看到：Caddy TLS 端口在监听、`connected: true`、`tls_verified: true`，以及公网首页的实际 HTTP 状态（通常为 `200`；若应用设计为跳转登录页，则记录实际 `3xx`）。`frpc` 报 `connect to local service 127.0.0.1:18446 ... connection refused` 时，说明 Caddy 没在监听或已退出；先检查/重启 `shared run NAME proxy`，不要重建隧道。上次实测中 `localhost:5000` 在 macOS 解析到 `::1` 并命中 AirTunes 返回 `403`，因此 Caddy 上游必须使用 `127.0.0.1:5000`。
+
+## 共享 HTTPS 自动换节点
+
+用户要求故障转移或排查未自动切换时，先查 `passnat shared failover NAME`。用 `enabled` 看授权、`monitoring` 看近期监测、`reason` 与 `last_change` 看进度。只改一个站点或遇到应用 502 时，先检查本机上游。
+
+启用前确认本机独占、允许故障时无人值守转移整条隧道，并说明所有站点会断开重连。先用 `--enable --exclusive` 预演，核对范围后按授权加 `--apply`。从下一次 `shared run NAME frpc` 生效，不另开第二个客户端。遇到 `submitted` 先核对，遇到 `waiting_dns` 等待缓存更新，不重复转移或删除登记。关闭用 `passnat shared failover NAME --disable --apply`。
 
 ## 远端已删除，但本地状态仍占用名称
 

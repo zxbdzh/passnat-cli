@@ -291,6 +291,12 @@ passnat shared status dev
 
 `dev` is an example setup name. Replace uppercase placeholders such as `YOUR_SUBDOMAIN` and `DOMAIN_ID` with resources available to your account. For a first-time setup, expand the initialization guide below.
 
+### Automatic failover for shared HTTPS tunnels
+
+Failover is off by default. Run `passnat shared failover NAME` to check local status. Preview with `passnat shared failover NAME --enable --exclusive` only if this machine is the sole client and all mappings use platform subdomains. Moving the tunnel interrupts every site and DNS caches may delay recovery.
+
+Add `--apply` to authorize future transfers. Monitoring starts on the next `passnat shared run NAME frpc`. A transfer requires both a platform-reported node failure and two minutes of continuous public connection failures. An application returning 502 does not trigger it. Disable with `passnat shared failover NAME --disable --apply`. See the [recovery guide (Chinese)](docs/shared-failover.md).
+
 ## Usage guides
 
 <details>

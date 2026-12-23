@@ -51,6 +51,8 @@ passnat shared status YOUR_SHARED_NAME
 
 共享模式统一管理一个 frpc 和一个 Caddy，新站点通过热重载加入。需要隔离时，也支持专用预览。静态页面只开放明确列出的 HTML，而不是整个目录。
 
+共享 HTTPS 隧道还可[逐条开启节点故障转移](shared-failover.html)。仅在本机独占运行时启用。节点切换会中断该隧道上所有站点的连接，原域名可能需要等待缓存更新。
+
 ## 平台托管 HTTPS
 
 平台域名已支持自动签发、自动续期的 HTTPS。先判断子域名是否满足条件：

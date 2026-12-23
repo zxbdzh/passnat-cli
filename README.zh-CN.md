@@ -270,6 +270,12 @@ passnat shared status dev
 
 `dev` 是示例底座名，`YOUR_SUBDOMAIN`、`DOMAIN_ID` 等大写标识需要替换为当前账号实际资源。首次使用请展开下面的初始化步骤。
 
+### 共享 HTTPS 隧道自动换节点
+
+每条隧道默认关闭。用 `passnat shared failover NAME` 查看本机状态。只有本机独占隧道、所有站点都使用平台子域名，而且允许整条隧道临时断开时，才考虑启用。先用 `passnat shared failover NAME --enable --exclusive` 预演，核对站点数量。
+
+授权保存后，下次运行 `passnat shared run NAME frpc` 开始监测。平台报告节点异常，且公网连接连续失败满两分钟，才允许向同套餐节点转移一次。单个应用返回 502 不会触发。详见[启用、关闭和恢复检查](docs/shared-failover.md)。
+
 ## 使用指南
 
 <details>
