@@ -17,6 +17,7 @@
   <a href="https://github.com/zxbdzh/passnat-cli/actions/workflows/tests.yml"><img src="https://github.com/zxbdzh/passnat-cli/actions/workflows/tests.yml/badge.svg" alt="Tests" /></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-2D6A4F" alt="MITNC-1.0 License" /></a>
+  <a href="https://github.com/zxbdzh/passnat-cli/stargazers"><img src="https://img.shields.io/github/stars/zxbdzh/passnat-cli?color=2D6A4F" alt="GitHub stars" /></a>
 </p>
 
 <p align="center">
@@ -25,7 +26,7 @@
   <a href="#install-with-an-ai-assistant">AI-assisted install</a> ·
   <a href="https://zxbdzh.github.io/passnat-cli/">Docs (中文)</a> ·
   <a href="SECURITY.md">Security (中文)</a> ·
-  <a href="https://github.com/zxbdzh/passnat-cli/issues">Issues</a>
+  <a href="#faq">FAQ</a> · <a href="#contributing">Contribute</a>
 </p>
 
 > [!NOTE]
@@ -494,6 +495,29 @@ The default private directory is `%LOCALAPPDATA%/PassNatCLI` on Windows and `$HO
 
 Unit tests use synthetic data and mocks; they do not create real platform resources. **Passing CI does not verify login, uploads, or playback in a real application.**
 
+## FAQ
+
+<details>
+<summary>Can I check the installation without credentials?</summary>
+
+Yes. `passnat --version`, `passnat --help` and `passnat schema` work offline. None of them publishes a local service.
+
+</details>
+
+<details>
+<summary>The plan looks right. Why does HTTPS still fail?</summary>
+
+A plan checks the proposed mapping, not connectivity. Check the local HTTP app first, then the named preview or shared status, the frpc target port, DNS and the certificate. Avoid applying the same change twice.
+
+</details>
+
+<details>
+<summary>Is it safe to share a private dashboard over HTTPS?</summary>
+
+HTTPS protects data in transit. It does not sign visitors in. Keep authentication on the application, or share only the required static HTML files using an allowlist.
+
+</details>
+
 ## Contributing
 
 Reproducible bug reports and focused improvements are welcome. Include your version, OS, sanitized reproduction steps, and expected behavior. Do not paste keys, full configuration files, or real user data.
@@ -504,7 +528,9 @@ cd passnat-cli
 python -m unittest discover -s tests -v
 ```
 
-[Report an issue](https://github.com/zxbdzh/passnat-cli/issues/new) · [View tests](https://github.com/zxbdzh/passnat-cli/actions/workflows/tests.yml) · [Security reporting (Chinese)](SECURITY.md#漏洞报告)
+[Report a bug](https://github.com/zxbdzh/passnat-cli/issues/new?template=bug_report.yml) · [Request a feature](https://github.com/zxbdzh/passnat-cli/issues/new?template=feature_request.yml) · [Contributing](CONTRIBUTING.md)
+
+[View tests](https://github.com/zxbdzh/passnat-cli/actions/workflows/tests.yml) · [Security reporting (Chinese)](SECURITY.md#漏洞报告)
 
 If this saves you time setting up previews, a **Star** is appreciated. We'd also like to hear what you want to make simpler next.
 

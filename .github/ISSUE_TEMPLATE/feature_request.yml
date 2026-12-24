@@ -1,0 +1,27 @@
+name: "提出建议 / Feature request"
+description: "描述使用 PassNAT CLI 时遇到的不便 / Suggest an improvement"
+body:
+  - type: markdown
+    attributes:
+      value: "公开内容 / Public · 不要贴真实域名、密钥、证书、配置或原始日志。 / No real hosts, secrets, config files or raw logs."
+  - type: textarea
+    id: scenario
+    attributes:
+      label: "使用场景 / Use case"
+      description: "你需要分享一个服务还是一组文件？ / What are you trying to share?"
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: "现在的做法 / Current workflow"
+      description: "现在怎么做，哪一步最费事？ / What do you do today, and where do you get stuck?"
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: "希望的结果 / Desired outcome"
+      description: "举一个改进后能完成的具体任务。 / Give an example of what should become possible."
+    validations:
+      required: true

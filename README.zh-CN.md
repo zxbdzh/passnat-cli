@@ -17,6 +17,7 @@
   <a href="https://github.com/zxbdzh/passnat-cli/actions/workflows/tests.yml"><img src="https://github.com/zxbdzh/passnat-cli/actions/workflows/tests.yml/badge.svg" alt="Tests" /></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-2D6A4F" alt="MITNC-1.0 License" /></a>
+  <a href="https://github.com/zxbdzh/passnat-cli/stargazers"><img src="https://img.shields.io/github/stars/zxbdzh/passnat-cli?color=2D6A4F" alt="GitHub stars" /></a>
 </p>
 
 <p align="center">
@@ -25,7 +26,7 @@
   <a href="#让-ai-帮你安装">AI 一键安装</a> ·
   <a href="https://zxbdzh.github.io/passnat-cli/">在线文档</a> ·
   <a href="SECURITY.md">安全说明</a> ·
-  <a href="https://github.com/zxbdzh/passnat-cli/issues">反馈问题</a>
+  <a href="#常见问题">常见问题</a> · <a href="#参与项目">参与项目</a>
 </p>
 
 > [!NOTE]
@@ -459,6 +460,29 @@ curl -fsS https://APP_SUBDOMAIN.odn.cc/
 
 单元测试使用合成数据和 mock，不创建真实平台资源。**CI 通过不等于真实应用的登录、上传或播放已经验收。**
 
+## 常见问题
+
+<details>
+<summary>还没有密钥，怎么确认装好了？</summary>
+
+依次运行 `passnat --version`、`passnat --help` 和 `passnat schema`。这些命令可以离线使用，不会公开本地服务。
+
+</details>
+
+<details>
+<summary>预演通过，为什么 HTTPS 还打不开？</summary>
+
+预演检查的是映射内容。先确认本机 HTTP 服务可达，再查对应的 preview 或 shared 状态、frpc 目标端口、DNS 和证书。不要靠反复执行变更来排障。
+
+</details>
+
+<details>
+<summary>有 HTTPS 就可以直接分享内部后台吗？</summary>
+
+HTTPS 只负责传输加密，访客身份仍要由应用核验。如果只想展示几张静态页面，用 HTML 白名单逐个指定文件，不要把整个目录放出去。
+
+</details>
+
 ## 参与项目
 
 欢迎提交可复现的问题和范围清楚的改进。反馈时请附版本、系统、脱敏复现步骤与期望行为；不要粘贴密钥、完整配置或真实用户信息。
@@ -469,7 +493,9 @@ cd passnat-cli
 python -m unittest discover -s tests -v
 ```
 
-[提交问题](https://github.com/zxbdzh/passnat-cli/issues/new) · [查看测试](https://github.com/zxbdzh/passnat-cli/actions/workflows/tests.yml) · [安全报告说明](SECURITY.md#漏洞报告)
+[反馈问题](https://github.com/zxbdzh/passnat-cli/issues/new?template=bug_report.yml) · [提出建议](https://github.com/zxbdzh/passnat-cli/issues/new?template=feature_request.yml) · [贡献指南](CONTRIBUTING.md)
+
+[查看测试](https://github.com/zxbdzh/passnat-cli/actions/workflows/tests.yml) · [安全报告说明](SECURITY.md#漏洞报告)
 
 如果它帮你省下了反复配置预览的时间，欢迎点一颗 **Star**，也欢迎告诉我们你最想简化的下一步。
 
