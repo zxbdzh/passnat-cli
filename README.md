@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://github.com/zxbdzh/passnat-cli/actions/workflows/tests.yml"><img src="https://github.com/zxbdzh/passnat-cli/actions/workflows/tests.yml/badge.svg" alt="Tests" /></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2D6A4F" alt="MIT License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-2D6A4F" alt="MITNC-1.0 License" /></a>
 </p>
 
 <p align="center">
@@ -511,6 +511,6 @@ If this saves you time setting up previews, a **Star** is appreciated. We'd also
 ---
 
 <p align="center">
-  <a href="LICENSE">MIT License</a> · Community maintained. Not an official PassNAT product.<br />
+  <a href="LICENSE">MITNC-1.0 License</a> · Community maintained. Not an official PassNAT product.<br />
   <sub>PassNAT, frpc, and Caddy retain their respective trademarks, service terms, and licenses.</sub>
 </p>
