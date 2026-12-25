@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>一起挂圣诞树 · 电脑端</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="stage-page">
+  <main class="stage-shell">
+    <header class="topbar"><span class="brand-dot"></span><span>圣诞树 · 电脑端</span><span class="local-badge">本机显示</span></header>
+    <section class="stage-grid">
+      <div class="tree-panel">
+        <p class="eyebrow">THE SAME LITTLE MOMENT</p>
+        <h1>把祝福挂到<br><em>我的圣诞树</em></h1>
+        <p class="lede">手机负责选择，电脑负责把这一刻亮起来。</p>
+        <div class="tree-wrap" aria-label="圣诞树">
+          <div class="star" id="star">✦</div>
+          <div class="tree tree-a"></div><div class="tree tree-b"></div><div class="tree tree-c"></div>
+          <div class="trunk"></div><div class="ground"></div>
+          <span class="ornament ornament-red o1">●</span><span class="ornament ornament-gold o2">●</span><span class="ornament ornament-blue o3">●</span>
+          <span class="ornament ornament-red o4">●</span><span class="ornament ornament-gold o5">●</span><span class="ornament ornament-blue o6">●</span>
+        </div>
+      </div>
+      <aside class="control-panel">
+        <div class="panel-kicker">连接一部手机</div>
+        <h2 id="panel-title">先开一场小小的圣诞互动</h2>
+        <p id="panel-copy">按下按钮生成一次性邀请码。演示结束后，关掉这场连接即可。</p>
+        <button id="start" class="primary" type="button">创建圣诞场景</button>
+        <div id="invite-card" class="invite-card" hidden>
+          <span class="muted">手机打开这个地址，或输入邀请码</span>
+          <strong id="invite-code">------</strong>
+          <code id="phone-url"></code>
+          <span id="pair-state" class="status">等待手机连接…</span>
+        </div>
+        <div id="result" class="result" hidden>
+          <span class="result-label">手机刚刚挂上</span>
+          <strong id="wish">圣诞快乐</strong>
+          <span id="ornament-name">金色星星</span>
+        </div>
+        <button id="close" class="quiet" type="button" hidden>结束这场连接</button>
+      </aside>
+    </section>
+    <footer>临时房间只保存在内存，闲置约 30 分钟回收；本页不展示管理接口。</footer>
+  </main>
+  <script type="module" src="/stage.js"></script>
+</body>
+</html>

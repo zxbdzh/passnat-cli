@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>一起挂圣诞树 · 手机端</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="phone-page">
+  <main class="phone-shell">
+    <header class="phone-head"><span class="brand-dot"></span><span>一起挂圣诞树</span><span id="connection" class="connection">连接中</span></header>
+    <section class="phone-card">
+      <p class="eyebrow">YOUR TURN</p>
+      <h1>给朋友的树<br><em>挂一颗什么？</em></h1>
+      <p class="lede">选一个装饰，再留一句祝福。电脑那边会实时亮起来。</p>
+      <div class="choice-group"><h2>选装饰</h2><div class="choices ornament-choices">
+        <button class="choice selected" data-ornament="star" type="button"><span>✦</span>金色星星</button>
+        <button class="choice" data-ornament="bell" type="button"><span>◒</span>红色铃铛</button>
+        <button class="choice" data-ornament="candy" type="button"><span>●</span>蓝色糖果</button>
+      </div></div>
+      <div class="choice-group"><h2>写一句祝福</h2><div class="choices wish-choices">
+        <button class="choice selected" data-wish="圣诞快乐" type="button">圣诞快乐</button>
+        <button class="choice" data-wish="好事发生" type="button">好事发生</button>
+        <button class="choice" data-wish="今晚不加班" type="button">今晚不加班</button>
+      </div></div>
+      <button id="hang" class="primary hang" type="button">挂上圣诞树</button>
+      <p id="feedback" class="feedback" aria-live="polite">选好后，点一下就会同步。</p>
+    </section>
+    <footer>这是一次临时演示连接，不保存祝福，也不开放电脑端控制。</footer>
+  </main>
+  <script type="module" src="/phone.js"></script>
+</body>
+</html>
